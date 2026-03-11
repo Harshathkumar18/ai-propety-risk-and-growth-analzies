@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Property Risk & Growth Analyzer | React</title>
+    <!-- React & Babel -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Leaflet.js Map -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
+        rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #0F172A;
+            color: #E2E8F0;
+        }
+
+        .glass {
+            background: rgba(30, 41, 59, 0.7);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(99, 102, 241, 0.2);
+        }
+
+        .hero-gradient {
+            background: linear-gradient(135deg, #6366F1 0%, #8B5CF6 50%, #06B6D4 100%);
+            background-clip: text;
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .animate-float {
+            animation: float 3s ease-in-out infinite;
+        }
+
+        @keyframes float {
+
+            0%,
+            100% {
+                transform: translateY(0);
+            }
+
+            50% {
+                transform: translateY(-10px);
+            }
+        }
+
+        .leaflet-container {
+            border-radius: 24px;
+            background: #1e293b !important;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        function MapComponent({ center, markers = [], zoom = 12 }) {
+            const mapRef = useRef(null);
+            const mapInstance = useRef(null);
+
+            useEffect(() => {
+                if (!mapInstance.current && mapRef.current) {
+                    mapInstance.current = L.map(mapRef.current).setView([center.lat, center.lng], zoom);
+                    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                        attribution: '&copy; CartoDB'
+                    }).addTo(mapInstance.current);
+                }
+                return () => {
+                    if (mapInstance.current) {
+                        mapInstance.current.remove();
+                        mapInstance.current = null;
+                    }
+                };
+            }, []);
+
+            useEffect(() => {
+                if (mapInstance.current) {
+                    mapInstance.current.setView([center.lat, center.lng], zoom);
+
+                    // Clear existing markers
+                    mapInstance.current.eachLayer((layer) => {
+                        if (layer instanceof L.Marker || layer instanceof L.Circle) {
+                            mapInstance.current.removeLayer(layer);
+                        }
+                    });
+
+                    markers.forEach(m => {
+                        const marker = L.marker([m.lat, m.lng]).addTo(mapInstance.current);
+                        marker.bindPopup(`<b>${m.label}</b><br/>Score: ${m.score}/10`).openPopup();
+
+                        // Add risk zones
+                        L.circle([m.lat, m.lng], {
+                            color: m.flood > 20 ? '#f87171' : '#6366f1',
+                            fillColor: m.flood > 20 ? '#f87171' : '#6366f1',
+                            fillOpacity: 0.2,
+                            radius: 1000
+                        }).addTo(mapInstance.current);
+                    });
+                }
+            }, [center, markers]);
+
+            return <div ref={mapRef} className="h-[350px] w-full" />;
+        }
+
+        function App() {
+            const [config, setConfig] = useState({ cities: [], city_areas: {} });
+            const [loading, setLoading] = useState(false);
+            const [results, setResults] = useState(null);
+            const [compResults, setCompResults] = useState(null);
+            const [mode, setMode] = useState('single');
+
+            const [cityA, setCityA] = useState("Mumbai");
+            const [areaA, setAreaA] = useState("");
+            const [cityB, setCityB] = useState("Delhi");
+            const [areaB, setAreaB] = useState("");
+
+            useEffect(() => {
+                fetch('http://localhost:8000/config')
+                    .then(res => res.json())
+                    .then(data => {
+                        setConfig(data);
+                        if (data.cities.length > 0) {
+                            setCityA(data.cities[0]);
+                            setAreaA(data.city_areas[data.cities[0]][0]);
+                            setCityB(data.cities[1] || data.cities[0]);
+                            setAreaB(data.city_areas[data.cities[1] || data.cities[0]][0]);
+                        }
+                    })
+                    .catch(err => console.error("Backend not running?"));
+            }, []);
+
+            const handleAnalyze = async () => {
+                setLoading(true);
+                setResults(null);
+                setCompResults(null);
+
+                try {
+                    if (mode === 'single') {
+                        const response = await fetch('http://localhost:8000/analyze', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                city: cityA, area: areaA, property_type: "Apartment",
+                                size_sqft: 1200, bedrooms: 2, age_years: 3, budget_lakhs: 120
+                            })
+                        });
+                        const data = await response.json();
+                        setResults(data);
+                    } else {
+                        const response = await fetch('http://localhost:8000/compare', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                properties: [
+                                    { city: cityA, area: areaA, property_type: "Apartment", size_sqft: 1200, bedrooms: 2, age_years: 3, budget_lakhs: 120 },
+                                    { city: cityB, area: areaB, property_type: "Apartment", size_sqft: 1500, bedrooms: 3, age_years: 2, budget_lakhs: 150 }
+                                ]
+                            })
+                        });
+                        const data = await response.json();
+                        setCompResults(data);
+                    }
+                } catch (e) {
+                    alert("Backend Error!");
+                } finally {
+                    setLoading(false);
+                    setTimeout(() => lucide.createIcons(), 100);
+                }
+            };
+
+            return (
+                <div className="min-h-screen p-6 md:p-10 bg-[#0F172A]">
+                    <header className="mb-10 flex flex-col md:flex-row justify-between items-center gap-6">
+                        <div className="text-center md:text-left">
+                            <h1 className="text-4xl font-extrabold hero-gradient tracking-tight">AI Property Analyzer</h1>
+                            <p className="text-slate-500 font-medium tracking-wide">AI-DRIVEN INVESTMENT INTELLIGENCE</p>
+                        </div>
+                        <div className="flex bg-slate-800/50 p-1.5 rounded-2xl border border-indigo-500/20">
+                            <button
+                                onClick={() => setMode('single')}
+                                className={`px-6 py-2.5 rounded-xl font-bold transition-all ${mode === 'single' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}
+                            >Single</button>
+                            <button
+                                onClick={() => setMode('compare')}
+                                className={`px-6 py-2.5 rounded-xl font-bold transition-all ${mode === 'compare' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}
+                            >Compare</button>
+                        </div>
+                    </header>
+
+                    <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8">
+                        <aside className="lg:col-span-3 space-y-6">
+                            <div className="glass p-6 rounded-3xl space-y-6 shadow-2xl shadow-black/50">
+                                <h2 className="text-lg font-black flex items-center gap-3 mb-2 text-slate-100 italic">
+                                    <div className="bg-indigo-500 w-2 h-6 rounded-full"></div> INPUT PARAMETERS
+                                </h2>
+
+                                {mode === 'single' ? (
+                                    <PropertyForm label="Property Details" city={cityA} setCity={setCityA} area={areaA} setArea={setAreaA} config={config} />
+                                ) : (
+                                    <div className="space-y-8">
+                                        <PropertyForm label="Property A" city={cityA} setCity={setCityA} area={areaA} setArea={setAreaA} config={config} />
+                                        <div className="border-t border-slate-700/50 pt-6">
+                                            <PropertyForm label="Property B" city={cityB} setCity={setCityB} area={areaB} setArea={setAreaB} config={config} />
+                                        </div>
+                                    </div>
+                                )}
+
+                                <button
+                                    onClick={handleAnalyze} disabled={loading}
+                                    className="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:scale-[1.02] active:scale-95 text-white font-black py-5 rounded-2xl transition-all shadow-xl shadow-indigo-500/20 flex items-center justify-center tracking-widest"
+                                >
+                                    {loading ? <div className="w-6 h-6 border-4 border-white/20 border-t-white rounded-full animate-spin"></div> : (mode === 'single' ? 'GENERATE REPORT' : 'START COMPARISON')}
+                                </button>
+                            </div>
+                        </aside>
+
+                        <main className="lg:col-span-9 space-y-8">
+                            {loading ? (
+                                <div className="glass h-[600px] flex flex-col items-center justify-center rounded-[48px] animate-pulse">
+                                    <div className="w-20 h-20 border-8 border-indigo-500/20 border-t-indigo-500 rounded-full animate-spin mb-8"></div>
+                                    <h3 className="text-2xl font-black text-slate-300 tracking-widest">AI ENGINE PROCESSING...</h3>
+                                </div>
+                            ) : (!results && mode === 'single') || (!compResults && mode === 'compare') ? (
+                                <div className="glass h-[600px] flex flex-col items-center justify-center rounded-[48px] border-dashed border-2 border-indigo-500/30 text-center p-12">
+                                    <div className="bg-indigo-500/10 p-10 rounded-full animate-float mb-8">
+                                        <i data-lucide="scan-eye" className="w-20 h-20 text-indigo-400"></i>
+                                    </div>
+                                    <h3 className="text-4xl font-black mb-4 tracking-tighter text-slate-100 uppercase">AI Engine Idle</h3>
+                                    <p className="text-slate-400 max-w-sm mx-auto font-medium">Select location parameters and trigger the analysis engine to compute investment viability.</p>
+                                </div>
+                            ) : mode === 'single' ? (
+                                <SingleView data={results} />
+                            ) : (
+                                <CompareView items={compResults} />
+                            )}
+                        </main>
+                    </div>
+                </div>
+            );
+        }
+
+        function PropertyForm({ label, city, setCity, area, setArea, config }) {
+            return (
+                <div className="space-y-4">
+                    <label className="text-[11px] font-black uppercase tracking-[0.25em] text-indigo-400 pl-1">{label}</label>
+                    <select
+                        className="w-full bg-slate-900 border border-slate-700 rounded-xl p-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 transition-all outline-none text-slate-200"
+                        value={city} onChange={(e) => setCity(e.target.value)}
+                    >
+                        {config.cities.map(c => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                    <select
+                        className="w-full bg-slate-900 border border-slate-700 rounded-xl p-4 text-sm font-bold focus:ring-2 focus:ring-indigo-500 transition-all outline-none text-slate-200"
+                        value={area} onChange={(e) => setArea(e.target.value)}
+                    >
+                        {(config.city_areas[city] || []).map(a => <option key={a} value={a}>{a}</option>)}
+                    </select>
+                </div>
+            );
+        }
+
+        function ComparisonBar({ label, valA, valB, max = 10 }) {
+            return (
+                <div className="space-y-2">
+                    <div className="flex justify-between text-[11px] font-black text-slate-500 uppercase tracking-widest">{label}</div>
+                    <div className="grid grid-cols-2 gap-6">
+                        <div className="h-2.5 bg-slate-800/50 rounded-full overflow-hidden border border-slate-700/30">
+                            <div className="h-full bg-gradient-to-r from-indigo-600 to-indigo-400 transition-all duration-1000 shadow-[0_0_10px_rgba(99,102,241,0.4)]" style={{ width: `${(valA / max) * 100}%` }}></div>
+                        </div>
+                        <div className="h-2.5 bg-slate-800/50 rounded-full overflow-hidden border border-slate-700/30">
+                            <div className="h-full bg-gradient-to-r from-purple-600 to-purple-400 transition-all duration-1000 shadow-[0_0_10px_rgba(168,85,247,0.4)]" style={{ width: `${(valB / max) * 100}%` }}></div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function CompareView({ items }) {
+            if (!items || items.length < 2) return null;
+            const [pA, pB] = items;
+            const leader = pA.score_result.score >= pB.score_result.score ? pA : pB;
+
+            return (
+                <div className="space-y-8 animate-in fade-in slide-in-from-bottom-6 duration-700">
+                    <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-[40px] p-10 flex items-center justify-between shadow-2xl shadow-emerald-500/5">
+                        <div className="flex-1">
+                            <div className="text-[12px] font-black text-emerald-400 mb-3 tracking-[0.4em] uppercase">🥇 Intelligence Peak</div>
+                            <h2 className="text-4xl font-black text-white mb-2">{leader.details.area}, {leader.details.city}</h2>
+                            <p className="text-emerald-300 font-bold opacity-80">{leader.score_result.summary}</p>
+                        </div>
+                        <div className="text-right">
+                            <div className="text-5xl font-black text-emerald-400">{leader.score_result.score}</div>
+                            <div className="text-[11px] font-black text-emerald-500/60 uppercase tracking-widest mt-1">AI SCORE</div>
+                        </div>
+                    </div>
+
+                    <div className="glass p-5 rounded-[40px] border-indigo-500/10 overflow-hidden shadow-2xl">
+                        <MapComponent
+                            center={{ lat: (pA.coords.lat + pB.coords.lat) / 2, lng: (pA.coords.lng + pB.coords.lng) / 2 }}
+                            markers={[
+                                { ...pA.coords, label: "Prop A", score: pA.score_result.score, flood: pA.flood_risk_pct },
+                                { ...pB.coords, label: "Prop B", score: pB.score_result.score, flood: pB.flood_risk_pct }
+                            ]}
+                            zoom={4}
+                        />
+                    </div>
+
+                    <div className="grid md:grid-cols-2 gap-8 p-2">
+                        {[pA, pB].map((p, i) => (
+                            <div key={i} className={`glass p-8 rounded-[40px] border-2 ${i === 0 ? 'border-indigo-500/20' : 'border-purple-500/20'} relative overflow-hidden`}>
+                                <div className={`absolute top-0 right-0 p-8 text-7xl font-black opacity-5 ${i === 1 ? 'text-purple-500' : 'text-indigo-500'}`}>{i === 0 ? 'A' : 'B'}</div>
+                                <h3 className={`text-2xl font-black mb-8 flex items-center gap-3 ${i === 0 ? 'text-indigo-400' : 'text-purple-400'}`}>
+                                    <i data-lucide={i === 0 ? "home" : "building"} className="w-6 h-6"></i>
+                                    {p.details.area}
+                                </h3>
+                                <div className="space-y-6">
+                                    <div className="flex justify-between items-end pb-2">
+                                        <div className="text-xs font-black text-slate-500 uppercase tracking-widest">Investment Grade</div>
+                                        <div className="text-4xl font-black text-slate-200">{p.score_result.score}/10</div>
+                                    </div>
+                                    <ComparisonBar label="Growth Potential" valA={i === 0 ? pA.forecast.appreciation_pct : pB.forecast.appreciation_pct} valB={i === 0 ? pB.forecast.appreciation_pct : pA.forecast.appreciation_pct} max={80} />
+                                    <ComparisonBar label="Safety Index" valA={i === 0 ? pA.safety_score : pB.safety_score} valB={i === 0 ? pB.safety_score : pA.safety_score} />
+                                    <ComparisonBar label="Infra Score" valA={i === 0 ? pA.accessibility : pB.accessibility} valB={i === 0 ? pB.accessibility : pA.accessibility} />
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        function SingleView({ data }) {
+            if (!data) return null;
+            return (
+                <div className="space-y-8 animate-in fade-in zoom-in-95 duration-700">
+                    <div className="glass p-10 rounded-[48px] flex flex-col md:flex-row justify-between items-center gap-10 shadow-2xl relative overflow-hidden group">
+                        <div className="absolute inset-0 bg-gradient-to-br from-indigo-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-1000"></div>
+                        <div className="text-center md:text-left flex-1 relative z-10">
+                            <div className="flex items-center gap-4 justify-center md:justify-start mb-6">
+                                <span className="bg-indigo-600 text-white text-[11px] font-black px-4 py-1.5 rounded-full tracking-wider shadow-lg shadow-indigo-600/30 uppercase">{data.details.area}</span>
+                                <span className="text-slate-500 font-black text-xs tracking-[0.2em] uppercase">{data.details.city}</span>
+                            </div>
+                            <h2 className="text-7xl font-black mb-4 flex items-center justify-center md:justify-start gap-4">
+                                {data.score_result.score}
+                                <span className="text-xl font-medium text-slate-500 uppercase tracking-widest">Grade</span>
+                            </h2>
+                            <h3 className="text-3xl font-black text-indigo-400 uppercase tracking-tighter leading-none">{data.score_result.recommendation} {data.score_result.emoji}</h3>
+                        </div>
+                        <div className="bg-slate-800/60 p-12 rounded-[40px] border border-indigo-500/20 text-center shadow-inner relative z-10">
+                            <div className="text-7xl font-black text-white drop-shadow-2xl">{data.score_result.grade}</div>
+                            <div className="text-[11px] font-black tracking-[0.5em] text-indigo-500 mt-2 uppercase">Status</div>
+                        </div>
+                    </div>
+
+                    <div className="glass p-6 rounded-[48px] overflow-hidden shadow-2xl border-indigo-500/10">
+                        <MapComponent center={data.coords} markers={[{ ...data.coords, label: data.details.area, score: data.score_result.score, flood: data.flood_risk_pct }]} />
+                    </div>
+
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+                        <MetricCard label="Fair Value" value={`₹${(data.price / 1e5).toFixed(1)}L`} sub="ML ESTIMATED" icon="banknote" color="text-emerald-400" />
+                        <MetricCard label="Safety index" value={data.safety_score.toFixed(1)} sub={data.safety_label} icon="shield-check" color="text-blue-400" />
+                        <MetricCard label="Climate risk" value={`${data.flood_risk_pct.toFixed(0)}%`} sub={data.flood_label} icon="wind" color="text-sky-400" />
+                        <MetricCard label="Connectivity" value={data.accessibility.toFixed(1)} sub={data.infra_label} icon="route" color="text-purple-400" />
+                    </div>
+
+                    <div className="glass p-12 rounded-[48px] shadow-2xl relative">
+                        <div className="flex justify-between items-end mb-12">
+                            <div>
+                                <h3 className="text-3xl font-black mb-2 italic text-slate-100">5-YEAR SCALE</h3>
+                                <p className="text-slate-500 font-bold uppercase tracking-widest text-xs">Proprietary Value appreciation algorithm</p>
+                            </div>
+                            <div className="text-4xl font-black text-emerald-400 tracking-tighter">+{data.forecast.appreciation_pct.toFixed(1)}%</div>
+                        </div>
+                        <div className="h-64 flex items-end justify-between gap-6 px-4">
+                            {data.forecast.forecast_prices.map((p, i) => (
+                                <div key={i} className="flex-1 group relative">
+                                    <div className="absolute -top-14 left-1/2 -translate-x-1/2 bg-slate-800 text-white px-4 py-2 rounded-2xl text-[11px] font-black opacity-0 group-hover:opacity-100 transition-all duration-300 shadow-2xl border border-indigo-500/30 backdrop-blur-xl">
+                                        ₹{Math.round(p)} Lakhs
+                                    </div>
+                                    <div
+                                        className="bg-indigo-600/10 group-hover:bg-indigo-600 group-hover:shadow-[0_0_30px_rgba(99,102,241,0.6)] transition-all duration-700 rounded-t-2xl border-t-2 border-indigo-500"
+                                        style={{ height: `${(p / Math.max(...data.forecast.forecast_prices)) * 100}%` }}
+                                    ></div>
+                                    <div className="text-[12px] font-black text-center mt-5 text-slate-500 group-hover:text-indigo-400 transition-colors uppercase">{data.forecast.forecast_years[i]}</div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function MetricCard({ label, value, sub, icon, color }) {
+            return (
+                <div className="glass p-8 rounded-[36px] hover:-translate-y-2 transition-all duration-500 group border-0 shadow-xl shadow-black/20">
+                    <div className={`${color} mb-6 bg-slate-800 w-14 h-14 flex items-center justify-center rounded-2xl shadow-inner group-hover:scale-110 transition-transform duration-500`}>
+                        <i data-lucide={icon} className="w-7 h-7"></i>
+                    </div>
+                    <div className="text-[11px] font-black text-slate-500 uppercase tracking-[0.2em] mb-2">{label}</div>
+                    <div className="text-3xl font-black text-white mb-2 tracking-tight">{value}</div>
+                    {sub && <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest border-t border-slate-700/50 pt-2 mt-2">{sub.replace(/[🟢🟡🟠🔴]/g, '')}</div>}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+
+        setTimeout(() => { lucide.createIcons(); }, 150);
+    </script>
+</body>
+
+</html>
